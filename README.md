@@ -2,6 +2,13 @@
 
 [简体中文](README.zh-CN.md)
 
+## Download GGlink
+
+- **[Download for Mac (.dmg)](https://github.com/DZ-O/GGlink/releases/download/v0.3.1/GGlink-0.3.1-macOS-arm64.dmg)** · Apple silicon, macOS 13 or later
+- **[Download for Windows (.exe)](https://github.com/DZ-O/GGlink/releases/download/v0.3.1/GGlink-0.3.1-Windows-x64-Setup.exe)** · x64, Windows 10 version 1809 or later
+
+[All releases and installation notes](https://github.com/DZ-O/GGlink/releases)
+
 GGlink shares a keyboard, mouse, and clipboard between a Mac and a Windows PC on the same local network. Move the pointer across the shared screen edge to switch computers. The keyboard follows the pointer, and either computer can take back control with its own keyboard or mouse.
 
 ## Run from source
@@ -49,6 +56,10 @@ Automated tests cover the transfer logic. End-to-end drag and drop between nativ
 ## Keep GGlink running
 
 In **Settings (设置)**, choose whether closing the window minimizes it or hides it in the macOS menu bar or Windows system tray. Sharing continues when the window closes. Use **Quit GGlink (退出 GGlink)** to end sharing and exit. You can also enable **Launch at Login (登录时启动)**. On macOS this option requires the packaged `GGlink.app` and macOS 13 or later.
+
+## Software updates
+
+Starting with GGlink 0.3.2, the installed app can check for updates. Go to **Settings (设置) → Software Update (软件更新)**. Use **Automatically Check for Updates (自动检查更新)** to check in the background, or select **Check for Updates (检查更新)** to check now. When a new version appears, select **Download and Install (下载并安装)** to confirm the update. GGlink verifies the installer's SHA-256 checksum before installation. Updates require access to GitHub.
 
 ## Build the desktop app
 

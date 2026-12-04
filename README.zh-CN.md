@@ -2,6 +2,13 @@
 
 [English](README.md) · 简体中文
 
+## 下载 GGlink
+
+- **[下载 Mac 安装包（.dmg）](https://github.com/DZ-O/GGlink/releases/download/v0.3.1/GGlink-0.3.1-macOS-arm64.dmg)** · Apple 芯片，macOS 13 或更新版本
+- **[下载 Windows 安装包（.exe）](https://github.com/DZ-O/GGlink/releases/download/v0.3.1/GGlink-0.3.1-Windows-x64-Setup.exe)** · x64，Windows 10 1809 或更新版本
+
+[查看所有版本与安装说明](https://github.com/DZ-O/GGlink/releases)
+
 GGlink 让同一局域网内的 Mac 与 Windows 像相邻的两块屏幕。鼠标越过配置好的屏幕接缝时，键盘也会切到另一台电脑。两边都能发起切换，操作一台电脑自己的键鼠即可收回本机控制权。
 
 ## 功能
@@ -43,6 +50,10 @@ py -3 -m venv .venv
 设备配对与加密连接使用 TCP `48361`，局域网发现使用 UDP `48362`。配对后保存对端的证书指纹，重启应用时会自动连接已配对设备。更换设备前，在两端点击「解除配对」。
 
 Mac 首次接收跨屏拖放时，系统可能会要求授权 GGlink 读取 Finder 的目标目录。使用临时签名构建的 Mac 应用更新后，系统可能要求重新授权辅助功能和输入监控。
+
+## 软件更新
+
+从 GGlink 0.3.2 起，已安装的应用可以检查更新。在「设置 → 软件更新」中开启「自动检查更新」可在后台检查，也可以点「检查更新」立即查询。发现新版本后，点「下载并安装」确认更新。GGlink 会在安装前校验安装包的 SHA-256。更新需要能够访问 GitHub。
 
 ## 构建与测试
 
