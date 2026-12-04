@@ -874,6 +874,20 @@ class DesktopWindow(QMainWindow):
             '剪贴板历史', '在本机保存经 GGlink 同步的文字、链接和图片。关闭后停止记录，保留已有历史。', controls,
         ))
         column.addWidget(rule())
+
+        self._update_automatic = ToggleCheckBox()
+        self._update_automatic.setAccessibleName('自动检查更新')
+        self._update_automatic.clicked.connect(lambda enabled: self._preference('update-automatic', enabled=enabled))
+        column.addLayout(self._preference_row('软件更新', '自动检查更新', self._update_automatic))
+        self._update_detail = label('', 'muted', True)
+        column.addWidget(self._update_detail)
+        update_actions = QHBoxLayout()
+        self._update_check = button('检查更新', lambda: self._preference('update-check'))
+        self._update_install = button('下载并安装', lambda: self._preference('update-install'), primary=True)
+        update_actions.addWidget(self._update_check)
+        update_actions.addWidget(self._update_install)
+        update_actions.addStretch(1)
+        column.addLayout(update_actions)
         column.addStretch(1)
         return page
 
@@ -1084,6 +1098,18 @@ class DesktopWindow(QMainWindow):
         self._tray_detail.setText(f'{tray_label}暂不可用，关闭窗口时将最小化。')
         self._tray_detail.setVisible(not tray)
         self._history_switch.setChecked(bool((state.get('clipboardHistory') or {}).get('enabled')))
+        updates = desktop.get('updates') or {}
+        available = bool(updates.get('available'))
+        newer = bool(updates.get('version'))
+        idle = not updates.get('busy')
+        self._update_automatic.setEnabled(available)
+        self._update_automatic.setChecked(available and bool(updates.get('automatic')))
+        self._update_check.setVisible(available)
+        self._update_check.setEnabled(idle)
+        self._update_install.setVisible(available and newer)
+        self._update_install.setEnabled(idle)
+        self._update_detail.setText(f"当前版本 {state['version']}。{updates.get('detail') or ''}")
+        self._navigation[2].setText('设置 · 有更新' if newer else '设置')
 
     def _set_clipboard(self, state):
         available = '可双向复制文字、链接、图片和文件。' if state['connected'] else '连接后可在两台电脑之间复制和粘贴。'

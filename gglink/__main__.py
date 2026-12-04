@@ -45,6 +45,7 @@ class App:
         self.paused = False
         self.tray_available = False
         self.startup = {'enabled': False, 'available': False, 'detail': ''}
+        self.update_status = {}
         self.done = threading.Event()
         self.address = local_address(native.system)
         self.native.selected = str(self.peer.config.get('screen', native.selected))
@@ -219,7 +220,7 @@ class App:
                 'fileDrag': self.peer.file_drag, 'dragTransfer': self.file_drop.state(),
                 'error': self.peer.error, 'desktop': {'close': self.close_behavior(),
                                                        'trayAvailable': self.tray_available,
-                                                       'startup': dict(self.startup)}}
+                                                       'startup': dict(self.startup), 'updates': dict(self.update_status)}}
 
     def command(self, item):
         action = item.get('action')

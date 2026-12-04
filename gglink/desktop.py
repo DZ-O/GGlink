@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import startup
+from .desktop_updates import DesktopUpdates
 from .desktop_window import DesktopWindow
 from .drag_overlay import DragOverlay
 
@@ -79,6 +80,10 @@ class DesktopRuntime(QObject):
         self.menu.addAction('退出 GGlink', self.quit)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self.on_tray_activated)
+        self.updates = DesktopUpdates(app.peer, self)
+        self.updates.changed.connect(self.refresh)
+        self.updates.found.connect(self._notify_update)
+        self.updates.quit_for_install.connect(self.quit)
         self.timer = QTimer(self)
         self.timer.setInterval(350)
         self.timer.timeout.connect(self.refresh)
@@ -139,7 +144,12 @@ class DesktopRuntime(QObject):
             return True
         return super().eventFilter(target, event)
 
+    def _notify_update(self, version):
+        if self.tray.isVisible():
+            self.tray.showMessage('GGlink 有新版本', f'可在设置中更新到 GGlink {version}。')
+
     def refresh(self):
+        self.updates.tick()
         self.app.tray_available = QSystemTrayIcon.isSystemTrayAvailable()
         now = time.monotonic()
         if now >= self.next_startup_check:
@@ -157,6 +167,7 @@ class DesktopRuntime(QObject):
             self.window.showMinimized()
         self.pause_action.setText('恢复共享' if self.app.paused else '暂停共享')
         self.pause_action.setEnabled(bool(self.app.peer.current()) or self.app.paused)
+        self.app.update_status = self.updates.state()
         state = self.app.state()
         drag = state['dragTransfer']
         self.cancel_drag_action.setVisible(drag['cancellable'])
@@ -179,6 +190,12 @@ class DesktopRuntime(QObject):
                 raise ValueError('请选择是否在登录后启动 GGlink。')
             self.app.startup = startup.set_startup(enabled)
             self.next_startup_check = time.monotonic() + 3
+        elif action == 'update-automatic':
+            self.updates.set_automatic(item.get('enabled'))
+        elif action == 'update-check':
+            self.updates.check()
+        elif action == 'update-install':
+            self.updates.install()
         else:
             self.app.command(item)
         self.refresh()
@@ -217,6 +234,7 @@ class DesktopRuntime(QObject):
 
     def quit(self):
         self.quitting = True
+        self.updates.stopped.set()
         self.timer.stop()
         if self.drag_overlay:
             self.drag_overlay.close()
@@ -240,6 +258,7 @@ def run(app, server):
         desktop.timer.start()
         qt.exec()
     finally:
+        desktop.updates.stopped.set()
         if desktop.drag_overlay:
             desktop.drag_overlay.close()
         desktop.tray.hide()

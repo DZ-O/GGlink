@@ -1,4 +1,5 @@
 import os
+import time
 import unittest
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -7,10 +8,12 @@ from unittest.mock import Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QMimeData, Qt, QUrl
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from gglink import desktop
 from gglink.__main__ import App
+from gglink.desktop_updates import update_install, update_release
 from gglink.drag_overlay import DragEdge
 from gglink.layout import Rect
 
@@ -41,6 +44,7 @@ class DesktopRuntimeTests(unittest.TestCase):
         self.runtime.show_window()
 
     def dispose_runtime(self):
+        self.runtime.updates.stopped.set()
         self.runtime.tray.hide()
         self.runtime.window.hide()
         self.runtime.window.deleteLater()
@@ -62,6 +66,48 @@ class DesktopRuntimeTests(unittest.TestCase):
         self.qt.processEvents()
         self.assertTrue(window.isVisible())
         self.assertFalse(window.isMinimized())
+
+    def test_automatic_check_waits_for_install_confirmation(self):
+        updates = self.runtime.updates
+        updates.available = True
+        updates.next_check = 0
+        window = self.runtime.window
+        window._show_page(2)
+        release = SimpleNamespace(version='0.3.3')
+
+        def download(_release, directory):
+            staged = directory / 'download-test'
+            staged.mkdir()
+            package = staged / 'GGlink-macOS-arm64.dmg'
+            package.touch()
+            return package
+
+        def wait_for_update():
+            deadline = time.monotonic() + 3
+            while updates.busy and time.monotonic() < deadline:
+                QTest.qWait(5)
+            self.assertFalse(updates.busy)
+
+        with (patch.object(update_release, 'check_update', return_value=release) as check,
+              patch.object(update_release, 'download_update', side_effect=download) as transfer,
+              patch.object(update_install, 'install_update', return_value=False) as install):
+            self.runtime.refresh()
+            wait_for_update()
+            check.assert_called_once()
+            transfer.assert_not_called()
+            install.assert_not_called()
+            self.assertIn(release.version, window._update_detail.text())
+            self.assertFalse(window._update_install.isHidden())
+
+            window._update_install.click()
+            wait_for_update()
+            install.assert_called_once_with(updates.directory / 'download-test/GGlink-macOS-arm64.dmg', release.version,
+                                            data_directory=self.app.peer.directory)
+            self.assertIn('已打开更新磁盘映像', window._update_detail.text())
+            self.assertFalse(self.runtime.quitting)
+
+        window._update_automatic.click()
+        self.assertFalse(self.app.peer.load()['automaticUpdates'])
 
     def test_drag_edge_passes_local_mixed_paths_and_refuses_links(self):
         begin = Mock(return_value=True)
