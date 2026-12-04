@@ -64,7 +64,8 @@ function alert(message) {
 
 function isRunningAt(application, bundle) {
     return !application.isNil() && !application.isTerminated && !application.bundleURL.isNil() &&
-        application.bundleURL.URLByResolvingSymlinksInPath.path.js === bundle;
+        application.bundleURL.URLByResolvingSymlinksInPath.path.js ===
+            $.NSURL.fileURLWithPath(bundle).URLByResolvingSymlinksInPath.path.js;
 }
 
 function isReady(sessionPath, oldPID, oldSession, started, bundle) {
