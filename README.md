@@ -4,8 +4,8 @@
 
 ## Download GGlink
 
-- **[Download for Mac (.dmg)](https://github.com/DZ-O/GGlink/releases/download/v0.3.1/GGlink-0.3.1-macOS-arm64.dmg)** · Apple silicon, macOS 13 or later
-- **[Download for Windows (.exe)](https://github.com/DZ-O/GGlink/releases/download/v0.3.1/GGlink-0.3.1-Windows-x64-Setup.exe)** · x64, Windows 10 version 1809 or later
+- **[Download for Mac (.dmg)](https://github.com/DZ-O/GGlink/releases/latest/download/GGlink-macOS-arm64.dmg)** · Apple silicon, macOS 13 or later
+- **[Download for Windows (.exe)](https://github.com/DZ-O/GGlink/releases/latest/download/GGlink-Windows-x64-Setup.exe)** · x64, Windows 10 version 1809 or later
 
 [All releases and installation notes](https://github.com/DZ-O/GGlink/releases)
 
@@ -59,7 +59,7 @@ In **Settings (设置)**, choose whether closing the window minimizes it or hide
 
 ## Software updates
 
-Starting with GGlink 0.3.2, the installed app can check for updates. Go to **Settings (设置) → Software Update (软件更新)**. Use **Automatically Check for Updates (自动检查更新)** to check in the background, or select **Check for Updates (检查更新)** to check now. When a new version appears, select **Download and Install (下载并安装)** to confirm the update. GGlink verifies the installer's SHA-256 checksum before installation. Updates require access to GitHub.
+Starting with GGlink 0.3.2, the installed app checks GitHub shortly after launch and once a day while running. In **Settings (设置) → Software Update (软件更新)**, use **Automatically Check for Updates (自动检查更新)** to change that preference or **Check for Updates (检查更新)** to check now. When a new version appears, select **Download and Install (下载并安装)** to confirm the update. GGlink verifies the installer's SHA-256 checksum before installation. Updates require access to GitHub.
 
 ## Build the desktop app
 
