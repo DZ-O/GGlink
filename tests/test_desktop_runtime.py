@@ -3,7 +3,7 @@ import time
 import unittest
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -134,23 +134,32 @@ class DesktopRuntimeTests(unittest.TestCase):
         self.assertFalse(window._history_switch.isChecked())
         window._history_switch.click()
         self.assertTrue(self.app.history.state()['enabled'])
-        content = b'https://example.invalid/guide?x=1&y=2'
+        content = b'https://a/?&y=2'
         self.assertTrue(self.app.history.record('text', content))
 
         tray_history = self.runtime.history_menu
         settings_history = window._history_button.menu()
         self.assertIsNot(tray_history, settings_history)
-        for menu in (tray_history, settings_history):
-            menu.aboutToShow.emit()
-            record = next(action for action in menu.actions() if action.text().startswith('链接 ·'))
-            self.assertIn('&&y=2', record.text())
-            record.trigger()
-        self.assertEqual(native.clip_write.call_count, 2)
-        native.clip_write.assert_called_with('text', content)
+        full_preview = '链接 · https://a/?&&y=2'
+        for menu_name, menu in (('托盘', tray_history), ('设置', settings_history)):
+            # 固定像素字号分别覆盖完整和省略预览，避开平台默认字体差异。
+            for pixel_size, elided in ((10, False), (48, True)):
+                with self.subTest(menu=menu_name, pixel_size=pixel_size):
+                    menu.setStyleSheet(f'QMenu {{ font-size: {pixel_size}px; }}')
+                    menu.aboutToShow.emit()
+                    record = next(action for action in menu.actions() if action.text().startswith('链接 ·'))
+                    preview, _ = record.text().rsplit('    ', 1)
+                    if elided:
+                        self.assertTrue(preview.endswith('…'), preview)
+                    else:
+                        self.assertEqual(preview, full_preview)
+                    record.trigger()
+        restores = [call('text', content)] * 4
+        self.assertEqual(native.clip_write.call_args_list, restores)
 
         next(action for action in tray_history.actions() if action.text() == '清空历史').trigger()
         self.assertEqual(self.app.history_entries(), [])
-        self.assertEqual(native.clip_write.call_count, 2)
+        self.assertEqual(native.clip_write.call_args_list, restores)
         settings_history.aboutToShow.emit()
         empty = next(action for action in settings_history.actions() if action.text() == '暂无剪贴板记录')
         self.assertFalse(empty.isEnabled())

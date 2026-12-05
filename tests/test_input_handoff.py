@@ -123,6 +123,77 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual((self.win.mode, self.mac.mode), ('local', 'local'))
         self.assertFalse(self.win.native.captured)
 
+    def test_mac_pending_retreat_jitter_does_not_send_an_immediate_return(self):
+        self.mac.local('move', 8, 50, -1, 0)
+        self.assertTrue(self.mac.local('move', 0, 50, -6, 0))
+        self.assertTrue(self.mac.local('move', 3, 51, 3, 1))
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('out', 'in'))
+        self.assertEqual(self.win.position[0], 93)
+
+        self.assertTrue(self.mac.local('move', 3, 51, 8, 0))
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('local', 'local'))
+
+    def test_mac_keeps_outward_motion_when_quartz_position_lags_during_handoff(self):
+        self.mac.local('move', 8, 50, -1, 0)
+        self.assertTrue(self.mac.local('move', 0, 50, -6, 0))
+        self.assertTrue(self.mac.local('move', 6, 50, -4, 0))
+        self.assertEqual(self.mac.mode, 'out-pending')
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('out', 'in'))
+        self.assertEqual(self.win.position[0], 89)
+
+    def test_mac_retreat_cancels_handoff_when_blocking_holds_the_absolute_position(self):
+        self.mac.local('move', 8, 50, -1, 0)
+        self.assertTrue(self.mac.local('move', 0, 50, -6, 0))
+        for _ in range(4):
+            self.assertTrue(self.mac.local('move', 1, 50, 1, 0))
+
+        self.assertFalse(self.mac.local('move', 1, 50, 1, 0))
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('local', 'local'))
+        self.assertEqual(self.win.native.events, [])
+
+    def test_mac_retreat_with_zero_integer_deltas_cancels_handoff(self):
+        self.mac.local('move', 1.0, 50, -1, 0)
+        self.assertTrue(self.mac.local('move', 0.4, 50, 0, 0))
+        for x in (0.9, 1.4, 2.4, 3.4):
+            self.assertTrue(self.mac.local('move', x, 50, 0, 0))
+
+        self.assertFalse(self.mac.local('move', 4.6, 50, 0, 0))
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('local', 'local'))
+
+    def test_mac_fractional_moves_accumulate_during_and_after_handoff(self):
+        self.mac.local('move', 1.0, 50, -1, 0)
+        self.assertTrue(self.mac.local('move', 0.25, 50, 0, 0))
+        self.assertTrue(self.mac.local('move', 0, 50, 0, 0))
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('out', 'in'))
+        self.assertEqual(self.win.position, (93, 60))
+
+        for x in (24, 23.75, 23.5, 23.25, 23.25):
+            self.assertTrue(self.mac.local('move', x, 50, 0, 0, 2))
+            self.deliver()
+        self.assertEqual(self.win.position, (92, 60))
+        self.assertEqual(self.win.native.events, [('move', 93, 60), ('move', 92, 60)])
+
+    def test_windows_keeps_control_when_mac_jitters_just_after_ack(self):
+        self.mac.local('move', 8, 50, -1, 0)
+        self.assertTrue(self.mac.local('move', 0, 50, -6, 0))
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('out', 'in'))
+
+        for _ in range(3):
+            self.assertTrue(self.mac.local('move', 0, 50, 1, 0))
+            self.deliver()
+            self.assertEqual((self.mac.mode, self.win.mode), ('out', 'in'))
+
+        self.assertTrue(self.mac.local('move', 0, 50, 6, 0))
+        self.deliver()
+        self.assertEqual((self.mac.mode, self.win.mode), ('local', 'local'))
+
     def test_failed_destination_placement_returns_control(self):
         self.mac.native.injection_allowed = False
         self.leave_win()

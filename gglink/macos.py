@@ -10,10 +10,8 @@ from pathlib import Path
 import AppKit as A
 import Quartz as Q
 import objc
-from CoreFoundation import (CFAbsoluteTimeGetCurrent, CFMachPortCreateRunLoopSource,
-                            CFRunLoopAddSource, CFRunLoopAddTimer, CFRunLoopGetCurrent,
+from CoreFoundation import (CFMachPortCreateRunLoopSource, CFRunLoopAddSource, CFRunLoopGetCurrent,
                             CFRunLoopRemoveSource, CFRunLoopRunInMode, CFRunLoopStop,
-                            CFRunLoopTimerCreate, CFRunLoopTimerInvalidate, CFRunLoopWakeUp,
                             kCFRunLoopCommonModes, kCFRunLoopDefaultMode)
 from Foundation import (NSAppleScript, NSBlockOperation, NSData, NSDistributedNotificationCenter,
                         NSOperationQueue, NSURL)
@@ -53,6 +51,8 @@ MOVES = (Q.kCGEventMouseMoved, Q.kCGEventLeftMouseDragged, Q.kCGEventRightMouseD
 KEY_TYPES = (Q.kCGEventKeyDown, Q.kCGEventKeyUp, Q.kCGEventFlagsChanged)
 MARKER = 0x47474C494E4B
 CURSOR_CHECK_INTERVAL = 1 / 120
+CURSOR_FAILURE_LIMIT = 3
+CURSOR_DRIFT_LIMIT = 8
 FINDER_BUNDLE = 'com.apple.finder'
 RENAME_EXCL = 0x00000004
 CF_UTF8 = 0x08000100
@@ -268,6 +268,7 @@ def _file_directory(url):
 
 class MacOS:
     system = 'Darwin'
+    async_cursor_capture = True
 
     def __init__(self):
         self.selected = str(Q.CGMainDisplayID())
@@ -287,9 +288,14 @@ class MacOS:
         self.physical_flags = set()
         self.cursor_display = None
         self.cursor_anchor = None
-        self.cursor_detached = False
-        self.cursor_timer = None
-        self.cursor_lock = threading.Lock()
+        self.cursor_parked = False
+        self.cursor_failures = 0
+        self.cursor_capture = None
+        self.cursor_release = None
+        self.cursor_releasing = False
+        self.cursor_motion_epoch = 0
+        self.cursor_condition = threading.Condition()
+        self.cursor_worker = None
         self.finder_permission_lock = threading.Lock()
         self.event_source = Q.CGEventSourceCreate(Q.kCGEventSourceStatePrivate)
         if self.event_source:
@@ -335,6 +341,8 @@ class MacOS:
 
     def start(self, callback, session):
         self.callback, self.session = callback, session
+        self.cursor_worker = threading.Thread(target=self.run_cursor, daemon=True)
+        self.cursor_worker.start()
         self.worker = threading.Thread(target=self.run, daemon=True)
         self.worker.start()
 
@@ -403,21 +411,28 @@ class MacOS:
 
     def event(self, _proxy, kind, event, _context):
         if kind in (Q.kCGEventTapDisabledByTimeout, Q.kCGEventTapDisabledByUserInput):
-            self.physical_flags.clear()
-            self.callback('capture-lost')
             if self.hook:
                 CGEventTapEnable(self.hook, True)
+            self.physical_flags.clear()
+            self.callback('capture-lost')
             return event
         value = lambda field: Q.CGEventGetIntegerValueField(event, field)
         if not self.active or value(Q.kCGEventSourceUserData) == MARKER:
             return event
         blocked = False
         if kind in MOVES:
+            epoch = self.cursor_motion_epoch
             x, y = Q.CGEventGetLocation(event)
             dx, dy = value(Q.kCGMouseEventDeltaX), value(Q.kCGMouseEventDeltaY)
-            blocked = self.callback('move', round(x), round(y), dx, dy)
+            if epoch != self.cursor_motion_epoch:
+                epoch = None
+            blocked = self.callback('move', x, y, dx, dy, epoch)
+            anchor = self.cursor_anchor
+            if blocked and anchor is not None:
+                Q.CGEventSetLocation(event, anchor)
         elif kind in KEY_TYPES:
-            code = KEYS.get(value(Q.kCGKeyboardEventKeycode))
+            keycode = value(Q.kCGKeyboardEventKeycode)
+            code = KEYS.get(keycode)
             if code:
                 down = kind == Q.kCGEventKeyDown
                 if kind == Q.kCGEventFlagsChanged:
@@ -432,12 +447,22 @@ class MacOS:
                     else:
                         self.physical_flags.discard(code)
                 blocked = self.callback('key', code, down)
+            else:
+                down = kind == Q.kCGEventKeyDown
+                if kind == Q.kCGEventFlagsChanged:
+                    if keycode == 63:  # kVK_Function
+                        down = bool(Q.CGEventGetFlags(event) & Q.kCGEventFlagMaskSecondaryFn)
+                    else:
+                        down = Q.CGEventSourceKeyState(Q.kCGEventSourceStateHIDSystemState, keycode)
+                blocked = self.callback('unmapped', 'key', keycode, down)
         elif kind in MOUSE_TYPES:
             button, down = MOUSE_TYPES[kind]
             if button == 'other':
-                button = {2: 'middle', 3: 'back', 4: 'forward'}.get(value(Q.kCGMouseEventButtonNumber))
-            if button:
-                blocked = self.callback('button', button, down)
+                number = value(Q.kCGMouseEventButtonNumber)
+                button = {2: 'middle', 3: 'back', 4: 'forward'}.get(number)
+                if button is None:
+                    return None if self.callback('unmapped', 'button', number, down) else event
+            blocked = self.callback('button', button, down)
         elif kind == Q.kCGEventScrollWheel:
             dy = value(Q.kCGScrollWheelEventDeltaAxis1)
             dx = value(Q.kCGScrollWheelEventDeltaAxis2)
@@ -502,59 +527,105 @@ class MacOS:
         self.post(event)
 
     def capture_cursor(self, point, _side):
-        with self.cursor_lock:
-            if not self.ready or not self.active:
+        with self.cursor_condition:
+            if not self.ready or not self.active or self.stop.is_set() or self.cursor_capture is not None:
                 return False
             rect = self.rect()
             margin_x, margin_y = min(96, rect.w // 4), min(96, rect.h // 4)
             x, y = point
             # 向屏幕内侧停放，避开程序坞和菜单栏所在的边缘。
-            anchor = (clamp(x, rect.x + margin_x, rect.x + rect.w - 1 - margin_x),
-                      clamp(y, rect.y + margin_y, rect.y + rect.h - 1 - margin_y))
-            if Q.CGWarpMouseCursorPosition(anchor) != Q.kCGErrorSuccess:
-                return False
-            self.cursor_anchor = anchor
-            self.cursor_detached = Q.CGAssociateMouseAndMouseCursorPosition(False) == Q.kCGErrorSuccess
-            current = int(self.selected) if self.selected in self.bounds else Q.CGMainDisplayID()
-            if Q.CGDisplayHideCursor(current) == Q.kCGErrorSuccess:
-                self.cursor_display = current
-            if self.loop is not None:
-                # 窗口服务器可能在拦截回调返回后才更新坐标，出站期间也独立检查停放点。
-                self.cursor_timer = CFRunLoopTimerCreate(None, CFAbsoluteTimeGetCurrent() + CURSOR_CHECK_INTERVAL,
-                                                        CURSOR_CHECK_INTERVAL, 0, 0, self.check_cursor, None)
-                CFRunLoopAddTimer(self.loop, self.cursor_timer, kCFRunLoopCommonModes)
-                CFRunLoopWakeUp(self.loop)
+            self.cursor_anchor = (clamp(x, rect.x + margin_x, rect.x + rect.w - 1 - margin_x),
+                                  clamp(y, rect.y + margin_y, rect.y + rect.h - 1 - margin_y))
+            self.cursor_capture = object()
+            self.cursor_failures = 0
+            self.cursor_condition.notify()
+            return self.cursor_capture
+
+    def run_cursor(self):
+        # Quartz 停放可能等待窗口服务器，不能阻塞键鼠事件拦截和转发。
+        while True:
+            with self.cursor_condition:
+                self.cursor_condition.wait_for(lambda: self.stop.is_set() or self.cursor_capture is not None
+                                               or self.cursor_release is not None)
+                if self.stop.is_set() and self.cursor_release is None:
+                    return
+            with objc.autorelease_pool():
+                self.check_cursor()
+            self.stop.wait(CURSOR_CHECK_INTERVAL)
+
+    def check_cursor(self):
+        with self.cursor_condition:
+            restore, self.cursor_release = self.cursor_release, None
+            self.cursor_releasing = restore is not None
+            capture, anchor = self.cursor_capture, self.cursor_anchor
+            display = self.selected if self.selected in self.bounds else None
+        if restore is not None:
+            # 先完成上一次归还，再处理可能已排队的下一次捕获。
+            try:
+                self.restore_cursor(*restore)
+            finally:
+                with self.cursor_condition:
+                    self.cursor_releasing = False
             return True
-
-    def check_cursor(self, _timer, _context):
-        self.callback('check-cursor')
-
-    def maintain_cursor(self):
-        with self.cursor_lock:
-            anchor = self.cursor_anchor
+        if capture is None or self.cursor_capture is not capture:
+            return True
+        first = not self.cursor_parked
+        if first:
+            parked = self.warp_cursor(anchor)
+            if parked and self.cursor_capture is capture:
+                display = int(display) if display is not None else Q.CGMainDisplayID()
+                if Q.CGDisplayHideCursor(display) == Q.kCGErrorSuccess:
+                    self.cursor_display = display
+                self.cursor_parked = True
+        else:
+            # 光标隐藏期间容许小幅漂移，避免每迈过一像素就打断慢移采样。
+            # 漂移达到阈值时仍回停，给绝对坐标留出离屏幕边缘的空间。
             sample = Q.CGEventCreate(None)
-            if anchor is None or sample is None:
-                return False
-            # 事件坐标及解除绑定的返回值不能证明窗口服务器的光标仍在停放点。
-            x, y = Q.CGEventGetLocation(sample)
-            if abs(x - anchor[0]) < 1 and abs(y - anchor[1]) < 1:
-                return True
-            return Q.CGWarpMouseCursorPosition(anchor) == Q.kCGErrorSuccess
+            parked = False
+            if sample is not None:
+                x, y = Q.CGEventGetLocation(sample)
+                drift = max(abs(x - anchor[0]), abs(y - anchor[1]))
+                parked = drift < CURSOR_DRIFT_LIMIT
+                if not parked and self.cursor_capture is capture:
+                    parked = self.warp_cursor(anchor)
+        with self.cursor_condition:
+            if self.cursor_capture is not capture:
+                return parked
+            self.cursor_failures = 0 if parked else self.cursor_failures + 1
+            lost = self.cursor_failures >= CURSOR_FAILURE_LIMIT
+        if lost:
+            self.callback('cursor-lost', capture)
+        elif first and parked:
+            self.callback('cursor-parked', capture)
+        return parked
+
+    @property
+    def cursor_restoring(self):
+        with self.cursor_condition:
+            return self.cursor_release is not None or self.cursor_releasing
 
     def release_cursor(self, point):
-        with self.cursor_lock:
-            self.cursor_anchor = None
-            if self.cursor_timer is not None:
-                CFRunLoopTimerInvalidate(self.cursor_timer)
-                self.cursor_timer = None
-            if self.cursor_detached:
-                Q.CGAssociateMouseAndMouseCursorPosition(True)
-                self.cursor_detached = False
-            if point is not None:
-                Q.CGWarpMouseCursorPosition(point)
-            if self.cursor_display is not None:
-                Q.CGDisplayShowCursor(self.cursor_display)
-                self.cursor_display = None
+        with self.cursor_condition:
+            if self.cursor_capture is not None:
+                self.cursor_anchor = self.cursor_capture = None
+                self.cursor_release = (point,)
+            self.cursor_condition.notify()
+
+    def warp_cursor(self, point):
+        # 输入钩子用移位代次排除跨越系统移位的绝对坐标差。
+        self.cursor_motion_epoch += 1
+        try:
+            return Q.CGWarpMouseCursorPosition(point) == Q.kCGErrorSuccess
+        finally:
+            self.cursor_motion_epoch += 1
+
+    def restore_cursor(self, point):
+        self.cursor_parked = False
+        if point is not None:
+            self.warp_cursor(point)
+        if self.cursor_display is not None:
+            Q.CGDisplayShowCursor(self.cursor_display)
+            self.cursor_display = None
 
     def foreground(self):
         with objc.autorelease_pool():
@@ -656,8 +727,12 @@ class MacOS:
                 raise OSError('写入 macOS 剪贴板失败')
 
     def close(self):
-        self.stop.set()
+        with self.cursor_condition:
+            self.stop.set()
+            self.release_cursor(None)
         if self.loop:
             CFRunLoopStop(self.loop)
         if self.worker:
             self.worker.join(timeout=2)
+        if self.cursor_worker:
+            self.cursor_worker.join(timeout=2)

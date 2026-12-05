@@ -63,25 +63,25 @@ Starting with GGlink 0.3.2, the installed app checks GitHub shortly after launch
 
 ## Build the desktop app
 
-Build on the operating system where you plan to run the app. From the repository root, with the virtual environment active, run the following commands.
+The download section above links to the GitHub release installers. To build a local app, run these commands from the repository root on the target operating system. Use the Python interpreter from the virtual environment created above.
 
 ```sh
 python -m pip install -r requirements-build.txt
 python packaging/build_desktop.py --output dist/native
 ```
 
-- On **macOS**, open `GGlink.app` from `dist/native`, or move it to Applications first. If a rebuilt app still shows missing input permissions, remove the old entries in System Settings and grant Accessibility and Input Monitoring to the current app.
-- On **Windows**, keep the full `GGlink` folder from `dist/native` together and launch its `GGlink.exe`.
+- On **macOS**, open `dist/native/GGlink.app`, or move it to Applications first. If the current build needs input permissions after you replace an ad hoc-signed app, remove the old entries in System Settings and grant Accessibility and Input Monitoring to the current app.
+- On **Windows**, launch `dist/native/GGlink/GGlink.exe`. Keep the entire `GGlink` folder together if you move it.
 
 ## Run the tests
 
-Run the suite after installing the runtime dependencies. The networking tests require permission to bind to a loopback address.
+From the repository root, run the suite after installing `requirements.txt`. The networking tests require permission to listen on a loopback address.
 
 ```sh
 python -m unittest discover -s tests -v
 ```
 
-The suite uses local TLS connections to exercise pairing, reconnection, clipboard sync, and file transfer. To check system input and Finder or File Explorer behavior, run GGlink in the desktop session on each computer.
+The suite uses local TLS connections to exercise pairing, reconnection, clipboard sync, and file transfer. Use the signed-in desktop sessions on both computers to check keyboard and mouse handoff, lock-screen behavior, and file pasting in Finder and File Explorer.
 
 ## License
 
